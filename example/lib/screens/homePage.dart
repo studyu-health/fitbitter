@@ -31,11 +31,6 @@ class HomePage extends StatelessWidget {
                   FitbitAuthScope.PROFILE,
                   FitbitAuthScope.OXYGEN_SATURATION
                 ];
-                // Optional: customize the token lifetime in seconds. It can be 3600 (1 hour), 28800 (8 hours), 86400 (1 day), 604800 (1 week), 2592000 (30 days), or 31536000 (1 year)
-                //           If this is not specified, by default it will be 28800.
-                //           As an example, here we are requesting a lifetime of 3600 seconds
-                const int expiresIn = 3600;
-
                 // Authorize the app and get the Fitbit credentials
                 FitbitCredentials? fitbitCredentials =
                     await FitbitConnector.authorize(
@@ -43,8 +38,7 @@ class HomePage extends StatelessWidget {
                         clientSecret: Strings.fitbitClientSecret,
                         redirectUri: Strings.fitbitRedirectUri,
                         callbackUrlScheme: Strings.fitbitCallbackScheme,
-                        scopeList: scopeList,
-                        expiresIn: expiresIn);
+                        scopeList: scopeList);
                 print(fitbitCredentials);
 
                 //Instantiate a proper data manager (for example, for SpO2 data)

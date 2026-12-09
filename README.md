@@ -81,6 +81,8 @@ Redirection URL passed to the authentication service must be the same as the URL
 
 For the Sign in with Apple in web_message response mode, postMessage from [https://appleid.apple.com](https://appleid.apple.com) is also captured, and the authorization object is returned as a URL fragment encoded as a query string (for compatibility with other providers).
 
+> **Version 3:** the Fitbit Web API was turned off on 2026-11-02. This version uses the Google Health API: register an OAuth client in Google Cloud (see [setup](https://developers.google.com/health/setup)) instead of the Fitbit developer portal. Only heart rate (intraday), steps (intraday) and sleep are migrated. The registration steps below describe the old Fitbit portal. See `CHANGELOG.md`.
+
 ### Step 2: Test Fitbitter
 
 Once installed, it is time to test drive Fitbitter. In this example, we will use Fitbitter to authenticate our app into Fitbit APIs and simply fetch yesterday's step count. 

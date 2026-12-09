@@ -1,60 +1,58 @@
-import 'package:logger/logger.dart';
-
-import 'package:fitbitter/src/utils/formats.dart';
-
-import 'package:fitbitter/src/urls/fitbitAPIURL.dart';
-
 import 'package:fitbitter/src/data/fitbitData.dart';
 import 'package:fitbitter/src/data/fitbitHeartRateIntradayData.dart';
-
 import 'package:fitbitter/src/managers/fitbitDataManager.dart';
+import 'package:fitbitter/src/urls/fitbitAPIURL.dart';
+import 'package:fitbitter/src/urls/fitbitHeartRateIntradayAPIURL.dart';
+import 'package:fitbitter/src/utils/googleHealthTime.dart';
 
-/// [FitbitHeartRateIntradayDataManager] is a class the manages the requests related to
-/// [FitbitHeartRateIntradayData].
+/// [FitbitHeartRateIntradayDataManager] fetches Google Health heart rate
+/// samples and averages them to the detail level of the url.
 class FitbitHeartRateIntradayDataManager extends FitbitDataManager {
   FitbitHeartRateIntradayDataManager(
       {required String clientID, required String clientSecret})
-      : super(
-          clientID: clientID,
-          clientSecret: clientSecret,
-        );
+      : super(clientID: clientID, clientSecret: clientSecret);
 
   @override
   Future<List<FitbitData>> fetch(FitbitAPIURL fitbitUrl) async {
-    // Get the response
-    final response = await getResponse(fitbitUrl);
-
-    // Debugging
-    final logger = Logger();
-    logger.i('$response');
-
-    //Extract data and return them
-    List<FitbitData> ret = _extractFitbitHeartRateIntradayData(
-        response, fitbitUrl.fitbitCredentials!.userID);
-    return ret;
+    final points = await getAllPages(fitbitUrl, 'dataPoints');
+    final level = fitbitUrl is FitbitHeartRateIntradayAPIURL
+        ? fitbitUrl.detailLevel
+        : IntradayDetailLevel.ONE_MINUTE;
+    return extract(points, fitbitUrl.fitbitCredentials!.userID, level);
   } // fetch
 
-  /// A private method that extracts [FitbitHeartData] from the given response.
-  List<FitbitHeartRateIntradayData> _extractFitbitHeartRateIntradayData(
-      dynamic response, String? userId) {
-    final dateOfMonitoring =
-        DateTime.parse(response['activities-heart'][0]['dateTime']);
-    final data = response['activities-heart-intraday']['dataset'];
-    List<FitbitHeartRateIntradayData> heartDataPoints =
-        List<FitbitHeartRateIntradayData>.empty(growable: true);
-
-    if (data.isNotEmpty) {
-      for (var record in data) {
-        final time = Formats.onlyTimeWithSeconds.parse(record['time']);
-        heartDataPoints.add(FitbitHeartRateIntradayData(
-          userID: userId,
-          dateOfMonitoring: dateOfMonitoring.add(Duration(
-              hours: time.hour, minutes: time.minute, seconds: time.second)),
-          value: record['value'].toDouble(),
-        ));
-      } // for entry
+  /// Converts `heart-rate` data points to [FitbitHeartRateIntradayData].
+  static List<FitbitHeartRateIntradayData> extract(
+      List<dynamic> dataPoints, String? userId, IntradayDetailLevel level) {
+    final minutes = switch (level) {
+      IntradayDetailLevel.ONE_SECOND => 0,
+      IntradayDetailLevel.ONE_MINUTE => 1,
+      IntradayDetailLevel.FIVE_MINUTES => 5,
+      IntradayDetailLevel.FIFTEEN_MINUTES => 15,
+    };
+    final buckets = <DateTime, List<double>>{};
+    for (final point in dataPoints) {
+      final heartRate = point['heartRate'];
+      final sample = heartRate['sampleTime'];
+      final time =
+          localWallClock(sample['physicalTime'], sample['utcOffset'] as String?);
+      final key = minutes == 0
+          ? time
+          : DateTime(time.year, time.month, time.day, time.hour,
+              time.minute - time.minute % minutes);
+      buckets
+          .putIfAbsent(key, () => [])
+          .add(double.parse(heartRate['beatsPerMinute'].toString()));
     }
-
-    return heartDataPoints;
-  } // _extractFitbitHeartRateIntradayData
+    final keys = buckets.keys.toList()..sort();
+    return [
+      for (final key in keys)
+        FitbitHeartRateIntradayData(
+          userID: userId,
+          dateOfMonitoring: key,
+          value: (buckets[key]!.reduce((a, b) => a + b) / buckets[key]!.length)
+              .roundToDouble(),
+        )
+    ];
+  } // extract
 } // FitbitHeartRateIntradayDataManager

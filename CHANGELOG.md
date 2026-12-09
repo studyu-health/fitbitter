@@ -1,3 +1,14 @@
+## [3.0.0] - 2026/12/10
+
+Breaking: moves authorization and data access from the Fitbit Web API (turned off on 2026-11-02) to the [Google Health API](https://developers.google.com/health/migration).
+
+- OAuth uses Google OAuth 2.0. Tokens of the old Fitbit OAuth cannot be reused; users must consent again. The refresh token is kept when Google does not return a new one.
+- `FitbitConnector.authorize` no longer has `expiresIn`. Use an `https` `redirectUri` (App Link / Universal Link) with `callbackUrlScheme: 'https'`; Google rejects custom schemes for web clients. It throws `FitbitMissingPermissionsException` (no scope granted) and `FitbitAccountNotLinkedException` (Google Account not linked to Google Health).
+- `FitbitCredentials.userID` is now the Google Health user id (`healthUserId`).
+- `FitbitConnector.unauthorize` no longer takes `clientID` and `clientSecret`.
+- Migrated: `FitbitHeartRateIntradayDataManager`, `FitbitSleepDataManager`, `FitbitActivityTimeseriesIntradayDataManager` (steps only). They return the same data classes. Heart rate is averaged per minute from per-second samples; sleep gives a 30 second entry per stage; sleep sessions without stages (CLASSIC) give no entries. Requests follow `nextPageToken`; the data manager refreshes the access token once on HTTP 401.
+- Not migrated, still call the turned-off Fitbit endpoints and do not work: all other data managers and URL classes.
+
 ## [2.0.4] - 2024/01/24
 
 Solves #19: Now, when using the method FitbitConnector.authorize, it is possible to specify a specific authorization scope (defined in https://dev.fitbit.com/build/reference/web-api/developer-guide/application-design/#Scopes) and token expiration time (defined in https://dev.fitbit.com/build/reference/web-api/authorization/authorize/).

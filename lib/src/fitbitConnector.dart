@@ -1,13 +1,14 @@
-import 'dart:async';
-
 import 'package:dio/dio.dart';
 import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 import 'package:logger/logger.dart';
 
+import 'package:fitbitter/src/errors/fitbitAccountNotLinkedException.dart';
+import 'package:fitbitter/src/errors/fitbitException.dart';
+import 'package:fitbitter/src/errors/fitbitMissingPermissionsException.dart';
 import 'package:fitbitter/src/urls/fitbitAuthAPIURL.dart';
 
 /// [FitbitCredentials] is a class that is in charge of managing the credentials to be used
-/// to make requests to the Fitbit Web APIs: [userID], [fitbitAccessToken], and [fitbitRefreshToken].
+/// to make requests to the Google Health API: [userID] (the Google Health user id), [fitbitAccessToken], and [fitbitRefreshToken].
 class FitbitCredentials {
   /// The user id associated to the credentials.
   String userID;
@@ -50,15 +51,17 @@ class FitbitCredentials {
   } // toString
 } // FitbitCredentials
 
-/// [FitbitConnector] is a class that is in charge of managing the connection authorization
-///  between the app and Fitbit APIs.
-/// In details, it can authorize the app thus retaining the access and refresh tokens (see
-/// [FitbitConnector.authorize] for more details), refresh the access token if needed (see
-/// [FitbitConnector.refreshToken] for more details), unauthorize the app (see
-/// [FitbitConnector.unauthorize] for more details), and check for the access token status
-/// (see [FitbitConnector.isTokenValid] for more details).
-
+/// [FitbitConnector] manages the OAuth 2.0 connection between the app and the
+/// Google Health API: [authorize], [refreshToken], [unauthorize] and
+/// [isTokenValid].
 class FitbitConnector {
+  /// The [Dio] client used for every request. Replace it in tests.
+  static Dio dio = Dio();
+
+  /// Google Health endpoint that returns the user id.
+  static const String identityUrl =
+      'https://health.googleapis.com/v4/users/me/identity';
+
   /// [FitbitConnector] Singleton instance.
   static final FitbitConnector _instance = FitbitConnector._internal();
 
@@ -68,82 +71,57 @@ class FitbitConnector {
   /// [FitbitConnector] internal constructor used to implement the Singleton pattern.
   FitbitConnector._internal();
 
-  /// Method that refreshes the Fitbit access token and returns the new, refreshed [FitbitCredentials].
+  static Options get _formOptions =>
+      Options(contentType: Headers.formUrlEncodedContentType);
+
+  /// Refreshes the access token and returns the new [FitbitCredentials].
+  /// Google does not return a new refresh token here, so the old one is kept.
   static Future<FitbitCredentials> refreshToken(
       {required String clientID,
       required String clientSecret,
       required FitbitCredentials fitbitCredentials}) async {
-    // Instantiate Dio and its Response
-    Dio dio = Dio();
-    Response response;
-
-    // Generate the fitbit url
-    final fitbitUrl = FitbitAuthAPIURL.refreshToken(
+    final url = FitbitAuthAPIURL.refreshToken(
         clientID: clientID,
         clientSecret: clientSecret,
         fitbitCredentials: fitbitCredentials);
 
-    // Post refresh query to Fitbit API
-    response = await dio.post(
-      fitbitUrl.url,
-      data: fitbitUrl.data,
-      options: Options(
-        contentType: Headers.formUrlEncodedContentType,
-        headers: {
-          'Authorization': fitbitUrl.authorizationHeader,
-        },
-      ),
-    );
+    final response =
+        await dio.post(url.url, data: url.data, options: _formOptions);
 
-    // Debugging
-    final logger = Logger();
-    logger.i('$response');
-
-    // Overwrite the fitbit credentials and return them
-    final accessToken = response.data['access_token'] as String;
-    final refreshToken = response.data['refresh_token'] as String;
     return fitbitCredentials.copyWith(
-        fitbitAccessToken: accessToken, fitbitRefreshToken: refreshToken);
+      fitbitAccessToken: response.data['access_token'] as String,
+      fitbitRefreshToken: response.data['refresh_token'] as String?,
+    );
   } // refreshToken
 
-  /// Method that checks if the current token is still valid to be used
-  /// by the Fitbit APIs OAuth or it is expired.
-  static FutureOr<bool> isTokenValid(
+  /// Checks if the access token is still valid. Returns false when Google
+  /// rejects it (HTTP 400 or 401).
+  static Future<bool> isTokenValid(
       {required FitbitCredentials fitbitCredentials}) async {
-    // Instantiate Dio and its Response
-    Dio dio = Dio();
-    late Response response;
-
-    final fitbitUrl = FitbitAuthAPIURL.isTokenValid(
+    final url = FitbitAuthAPIURL.isTokenValid(
         fitbitAccessToken: fitbitCredentials.fitbitAccessToken);
 
-    //Get the response
     try {
-      response = await dio.post(
-        fitbitUrl.url,
-        data: fitbitUrl.data,
-        options: Options(
-          contentType: Headers.formUrlEncodedContentType,
-          headers: {
-            'Authorization': fitbitUrl.authorizationHeader,
-          },
-        ),
-      );
+      await dio.get(url.url);
+      return true;
     } on DioException catch (e) {
-      if (e.response!.statusCode == 401) {
-        return false;
-      }
+      final status = e.response?.statusCode;
+      if (status == 400 || status == 401) return false;
+      rethrow;
     }
-
-    // Debugging
-    final logger = Logger();
-    logger.i('$response');
-
-    // get token status and return it
-    return response.data['active'] as bool;
   } // isTokenValid
 
-  /// Method that implements the OAuth 2.0 protocol and gets the access and refresh tokens from Fitbit APIs.
+  /// Runs the OAuth 2.0 authorization code flow and returns the credentials.
+  ///
+  /// [redirectUri] must be registered in the Google Cloud OAuth client. Use an
+  /// `https` redirect (Android App Link / iOS Universal Link) with
+  /// `callbackUrlScheme: 'https'`; Google rejects custom schemes for web
+  /// clients.
+  ///
+  /// Throws [FitbitMissingPermissionsException] if the user granted no scope
+  /// and [FitbitAccountNotLinkedException] if the Google Account is not linked
+  /// to Google Health. Returns null if the user cancels or another error
+  /// happens.
   static Future<FitbitCredentials?> authorize(
       {required String clientID,
       required String clientSecret,
@@ -151,114 +129,84 @@ class FitbitConnector {
       required String callbackUrlScheme,
       List<FitbitAuthScope> scopeList = const [
         FitbitAuthScope.ACTIVITY,
-        FitbitAuthScope.CARDIO_FITNESS,
         FitbitAuthScope.HEART_RATE,
-        FitbitAuthScope.LOCATION,
-        FitbitAuthScope.NUTRITION,
-        FitbitAuthScope.OXYGEN_SATURATION,
-        FitbitAuthScope.PROFILE,
-        FitbitAuthScope.RESPIRATORY_RATE,
-        FitbitAuthScope.SETTINGS,
         FitbitAuthScope.SLEEP,
-        FitbitAuthScope.SOCIAL,
-        FitbitAuthScope.TEMPERATURE
-      ],
-      int expiresIn = 28800}) async {
-    // Instantiate Dio and its Response
-    Dio dio = Dio();
-    Response response;
+      ]}) async {
+    final formUrl = FitbitAuthAPIURL.authorizeForm(
+        redirectUri: redirectUri, clientID: clientID, scopeList: scopeList);
+    final redirect = Uri.parse(redirectUri);
 
-    FitbitCredentials? fitbitCredentials;
-
-    // Generate the fitbit url
-    final fitbitAuthorizeFormUrl = FitbitAuthAPIURL.authorizeForm(
-        redirectUri: redirectUri,
-        clientID: clientID,
-        scopeList: scopeList,
-        expiresIn: expiresIn);
-
-    // Perform authentication
     try {
       final result = await FlutterWebAuth2.authenticate(
-          url: fitbitAuthorizeFormUrl.url,
-          callbackUrlScheme: callbackUrlScheme);
-      //Get the auth code
+        url: formUrl.url,
+        callbackUrlScheme: callbackUrlScheme,
+        options: redirect.scheme == 'https'
+            ? FlutterWebAuth2Options(
+                httpsHost: redirect.host, httpsPath: redirect.path)
+            : const FlutterWebAuth2Options(),
+      );
       final code = Uri.parse(result).queryParameters['code'];
+      if (code == null) return null;
 
-      // Generate the fitbit url
-      final fitbitAuthorizeUrl = FitbitAuthAPIURL.authorize(
+      final tokenUrl = FitbitAuthAPIURL.authorize(
           redirectUri: redirectUri,
           code: code,
           clientID: clientID,
           clientSecret: clientSecret);
+      final response = await dio.post(tokenUrl.url,
+          data: tokenUrl.data, options: _formOptions);
 
-      response = await dio.post(
-        fitbitAuthorizeUrl.url,
-        data: fitbitAuthorizeUrl.data,
-        options: Options(
-          contentType: Headers.formUrlEncodedContentType,
-          headers: {
-            'Authorization': fitbitAuthorizeUrl.authorizationHeader,
-          },
-        ),
-      );
-
-      // Debugging
-      final logger = Logger();
-      logger.i('$response');
-
-      // Save authorization tokens
+      final granted = ((response.data['scope'] as String?) ?? '').split(' ');
+      if (!granted.any((s) => s.startsWith(googleHealthScopePrefix))) {
+        throw FitbitMissingPermissionsException(
+            message: 'No Google Health permission was granted.');
+      }
 
       final accessToken = response.data['access_token'] as String;
-      final refreshToken = response.data['refresh_token'] as String;
-      final userID = response.data['user_id'] as String;
-
-      fitbitCredentials = FitbitCredentials(
-          userID: userID,
+      return FitbitCredentials(
+          userID: await _getHealthUserId(accessToken),
           fitbitAccessToken: accessToken,
-          fitbitRefreshToken: refreshToken);
+          fitbitRefreshToken: response.data['refresh_token'] as String);
+    } on FitbitException {
+      rethrow;
     } catch (e) {
-      print(e);
-    } // catch
-
-    return fitbitCredentials;
+      Logger().e('Google Health authorization failed: $e');
+      return null;
+    }
   } // authorize
 
-  /// Method that revokes the current access tokens.
-  static Future<void> unauthorize(
-      {required String clientID,
-      required String clientSecret,
-      required FitbitCredentials fitbitCredentials}) async {
-    // Instantiate Dio and its Response
-    Dio dio = Dio();
-    Response response;
-
-    //String userID;
-
-    // Generate the fitbit url
-    final fitbitUrl = FitbitAuthAPIURL.unauthorize(
-        clientSecret: clientSecret,
-        clientID: clientID,
-        fitbitAccessToken: fitbitCredentials.fitbitAccessToken);
-
-    // Post revoke query to Fitbit API
+  /// Gets the Google Health user id and verifies the account is linked.
+  static Future<String> _getHealthUserId(String accessToken) async {
     try {
-      response = await dio.post(
-        fitbitUrl.url,
-        data: fitbitUrl.data,
-        options: Options(
-          contentType: Headers.formUrlEncodedContentType,
-          headers: {
-            'Authorization': fitbitUrl.authorizationHeader,
-          },
-        ),
-      );
+      final response = await dio.get(identityUrl,
+          options: Options(headers: {'Authorization': 'Bearer $accessToken'}));
+      return response.data['healthUserId'] as String;
+    } on DioException catch (e) {
+      final error = e.response?.data is Map ? e.response!.data['error'] : null;
+      if (e.response?.statusCode == 400 && error is Map) {
+        for (final detail in (error['details'] as List? ?? const [])) {
+          if (detail is Map && detail['reason'] == 'ACCOUNT_NOT_LINKED') {
+            final redirect = detail['metadata']?['redirect_uri'] as String?;
+            throw FitbitAccountNotLinkedException(
+              message: error['message'] as String?,
+              redirectUri: redirect ?? 'https://fitbit.google.com/auth/signup',
+            );
+          }
+        }
+      }
+      rethrow;
+    }
+  } // _getHealthUserId
 
-      // Debugging
-      final logger = Logger();
-      logger.i('$response');
+  /// Revokes the current access token.
+  static Future<void> unauthorize(
+      {required FitbitCredentials fitbitCredentials}) async {
+    final url = FitbitAuthAPIURL.unauthorize(
+        fitbitAccessToken: fitbitCredentials.fitbitAccessToken);
+    try {
+      await dio.post(url.url, data: url.data, options: _formOptions);
     } catch (e) {
-      print(e);
-    } // catch
+      Logger().e('Google Health token revoke failed: $e');
+    }
   } // unauthorize
 } // FitbitConnector

@@ -20,6 +20,8 @@ enum FitbitExceptionType {
 
   /// When the requested resource does not exist
   UNEXISTENT_FITBIT_REQUEST,
+  ACCOUNT_NOT_LINKED,
+  MISSING_PERMISSIONS,
 } // FitbitExceptionType
 
 /// [FitbitException] is an abstract class defining an [Exception] that

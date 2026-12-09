@@ -1,9 +1,7 @@
-import 'dart:convert';
-
 import 'package:fitbitter/src/fitbitConnector.dart';
 import 'package:fitbitter/src/urls/fitbitAPIURL.dart';
 
-enum FitbitAuthScope{
+enum FitbitAuthScope {
   ACTIVITY,
   CARDIO_FITNESS,
   HEART_RATE,
@@ -19,169 +17,141 @@ enum FitbitAuthScope{
   TEMPERATURE
 }
 
-/// [FitbitAuthAPIURL] is a class that expresses multiple factory
-/// constructors to be used to generate Fitbit Web APIs urls to
-/// be used by [FitbitConnector].
+/// Prefix of every Google Health API scope.
+const String googleHealthScopePrefix =
+    'https://www.googleapis.com/auth/googlehealth';
+
+/// Google Health API scope for each [FitbitAuthScope]. Only ACTIVITY,
+/// HEART_RATE and SLEEP have data managers in this package.
+const Map<FitbitAuthScope, String> googleHealthScopes = {
+  FitbitAuthScope.ACTIVITY: '$googleHealthScopePrefix.activity_and_fitness.readonly',
+  FitbitAuthScope.HEART_RATE:
+      '$googleHealthScopePrefix.health_metrics_and_measurements.readonly',
+  FitbitAuthScope.SLEEP: '$googleHealthScopePrefix.sleep.readonly',
+  FitbitAuthScope.PROFILE: '$googleHealthScopePrefix.profile.readonly',
+  FitbitAuthScope.SETTINGS: '$googleHealthScopePrefix.settings.readonly',
+  FitbitAuthScope.NUTRITION: '$googleHealthScopePrefix.nutrition.readonly',
+  FitbitAuthScope.LOCATION: '$googleHealthScopePrefix.location.readonly',
+  FitbitAuthScope.CARDIO_FITNESS:
+      '$googleHealthScopePrefix.health_metrics_and_measurements.readonly',
+  FitbitAuthScope.WEIGHT:
+      '$googleHealthScopePrefix.health_metrics_and_measurements.readonly',
+  FitbitAuthScope.OXYGEN_SATURATION:
+      '$googleHealthScopePrefix.health_metrics_and_measurements.readonly',
+  FitbitAuthScope.RESPIRATORY_RATE:
+      '$googleHealthScopePrefix.health_metrics_and_measurements.readonly',
+  FitbitAuthScope.TEMPERATURE:
+      '$googleHealthScopePrefix.health_metrics_and_measurements.readonly',
+};
+
+/// [FitbitAuthAPIURL] generates the Google OAuth 2.0 urls used by
+/// [FitbitConnector]. Request bodies are form-url-encoded.
 class FitbitAuthAPIURL extends FitbitAPIURL {
-  /// The data to be attached to the url.
+  /// The form-url-encoded body to send with the url, if any.
   late String? data;
 
-  /// The authorization header of the url.
-  late String? authorizationHeader;
-
   /// Default [FitbitAuthAPIURL] constructor.
-  FitbitAuthAPIURL(
-      {required String url,
-      required FitbitCredentials? fitbitCredentials,
-      required String? data,
-      required String? authorizationHeader})
-      : super(fitbitCredentials: fitbitCredentials, url: url) {
+  FitbitAuthAPIURL({
+    required String url,
+    required FitbitCredentials? fitbitCredentials,
+    required String? data,
+  }) : super(fitbitCredentials: fitbitCredentials, url: url) {
     this.data = data;
-    this.authorizationHeader = authorizationHeader;
   }
 
-  /// Factory constructor that generates a [FitbitAuthAPIURL] to be used
-  /// to refresh the access token.
+  static const String _authorizeUrl =
+      'https://accounts.google.com/o/oauth2/v2/auth';
+  static const String _tokenUrl = 'https://oauth2.googleapis.com/token';
+
+  static String _form(Map<String, String> fields) => fields.entries
+      .map((e) =>
+          '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}')
+      .join('&');
+
+  /// Url and body to get a new access token from a refresh token.
   factory FitbitAuthAPIURL.refreshToken({
     required FitbitCredentials fitbitCredentials,
     required String clientID,
     required String clientSecret,
   }) {
-    // Generate the authorization header
-    Codec<String, String> stringToBase64 = utf8.fuse(base64);
-    final String authorizationHeader =
-        stringToBase64.encode("$clientID:$clientSecret");
-
     return FitbitAuthAPIURL(
-      url: '${_getBaseURL()}/token',
+      url: _tokenUrl,
       fitbitCredentials: fitbitCredentials,
-      data:
-          'client_id=$clientID&grant_type=refresh_token&refresh_token=${fitbitCredentials.fitbitRefreshToken}',
-      authorizationHeader: 'Basic $authorizationHeader',
+      data: _form({
+        'client_id': clientID,
+        'client_secret': clientSecret,
+        'grant_type': 'refresh_token',
+        'refresh_token': fitbitCredentials.fitbitRefreshToken,
+      }),
     );
   } // FitbitAuthAPIURL.refreshToken
 
-  /// Factory constructor that generates a [FitbitAuthAPIURL] to be used
-  /// to get to the fitbit authorization form.
-  factory FitbitAuthAPIURL.authorizeForm(
-      {
-        required String redirectUri, 
-        required List<FitbitAuthScope> scopeList,
-        required int expiresIn,
-        String? clientID, 
-      }) {
-    // Encode the redirectUri
-    final String encodedRedirectUri = Uri.encodeFull(redirectUri);
-    final String scope = _getScope(scopeList);
+  /// Url of the Google consent screen. `access_type=offline` and
+  /// `prompt=consent` make Google return a refresh token.
+  factory FitbitAuthAPIURL.authorizeForm({
+    required String redirectUri,
+    required List<FitbitAuthScope> scopeList,
+    String? clientID,
+  }) {
     return FitbitAuthAPIURL(
-      url:
-          'https://www.fitbit.com/oauth2/authorize?response_type=code&client_id=$clientID&redirect_uri=$encodedRedirectUri&scope=$scope&expires_in=$expiresIn',
+      url: '$_authorizeUrl?${_form({
+            'response_type': 'code',
+            'client_id': clientID ?? '',
+            'redirect_uri': redirectUri,
+            'scope': getScope(scopeList),
+            'access_type': 'offline',
+            'prompt': 'consent',
+          })}',
       fitbitCredentials: null,
       data: null,
-      authorizationHeader: null,
     );
   } // FitbitAuthAPIURL.authorizeForm
 
-  /// Factory constructor that generates a [FitbitAuthAPIURL] to be used
-  /// to get the access and refresh tokens.
-  factory FitbitAuthAPIURL.authorize(
-      {required String redirectUri,
-      String? code,
-      String? clientID,
-      String? clientSecret}) {
-    // Encode the redirectUri
-    final String encodedRedirectUri = Uri.encodeFull(redirectUri);
-
-    // Generate the authorization header∂
-    Codec<String, String> stringToBase64 = utf8.fuse(base64);
-    final String authorizationHeader =
-        stringToBase64.encode("$clientID:$clientSecret");
-
+  /// Url and body to exchange the authorization code for tokens.
+  factory FitbitAuthAPIURL.authorize({
+    required String redirectUri,
+    String? code,
+    String? clientID,
+    String? clientSecret,
+  }) {
     return FitbitAuthAPIURL(
       fitbitCredentials: null,
-      url: '${_getBaseURL()}/token',
-      data:
-          'client_id=$clientID&grant_type=authorization_code&code=$code&redirect_uri=$encodedRedirectUri',
-      authorizationHeader: 'Basic $authorizationHeader',
+      url: _tokenUrl,
+      data: _form({
+        'client_id': clientID ?? '',
+        'client_secret': clientSecret ?? '',
+        'grant_type': 'authorization_code',
+        'code': code ?? '',
+        'redirect_uri': redirectUri,
+      }),
     );
   } // FitbitAuthAPIURL.authorize
 
-  /// Factory constructor that generates a [FitbitAuthAPIURL] to be used
-  /// to revoke the access and refresh tokens.
-  factory FitbitAuthAPIURL.unauthorize(
-      {String? clientID,
-      String? clientSecret,
-      required String fitbitAccessToken}) {
-    // Generate the authorization header
-    Codec<String, String> stringToBase64 = utf8.fuse(base64);
-    final String authorizationHeader =
-        stringToBase64.encode("$clientID:$clientSecret");
-
+  /// Url and body to revoke a token.
+  factory FitbitAuthAPIURL.unauthorize({
+    required String fitbitAccessToken,
+  }) {
     return FitbitAuthAPIURL(
       fitbitCredentials: null,
-      url: '${_getBaseURL()}/revoke',
-      data: 'token=$fitbitAccessToken',
-      authorizationHeader: 'Basic $authorizationHeader',
+      url: 'https://oauth2.googleapis.com/revoke',
+      data: _form({'token': fitbitAccessToken}),
     );
   } // FitbitAuthAPIURL.unauthorize
 
-  /// Factory constructor that generates a [FitbitAuthAPIURL] to be used
-  /// to get the validity of the access and refresh tokens.
+  /// Url to check whether an access token is still valid.
   factory FitbitAuthAPIURL.isTokenValid({required String fitbitAccessToken}) {
     return FitbitAuthAPIURL(
       fitbitCredentials: null,
-      url: 'https://api.fitbit.com/1.1/oauth2/introspect',
-      data: 'token=$fitbitAccessToken',
-      authorizationHeader: 'Bearer $fitbitAccessToken',
+      url: 'https://oauth2.googleapis.com/tokeninfo?${_form({
+            'access_token': fitbitAccessToken
+          })}',
+      data: null,
     );
   } // FitbitAuthAPIURL.isTokenValid
 
-  /// A private method that generates the base url of a [FitbitAuthAPIURL].
-  static String _getBaseURL() {
-    return 'https://api.fitbit.com/oauth2';
-  } // _getBaseURL
-
-  static String _getScope(List<FitbitAuthScope> scopeList){
-    String scope = '';
-    if (scopeList.contains(FitbitAuthScope.ACTIVITY)){
-      scope += 'activity%20';
-    }
-    if (scopeList.contains(FitbitAuthScope.CARDIO_FITNESS)){
-      scope += 'cardio_fitness%20';
-    }
-    if (scopeList.contains(FitbitAuthScope.HEART_RATE)){
-      scope += 'heartrate%20';
-    }
-    if (scopeList.contains(FitbitAuthScope.LOCATION)){
-      scope += 'location%20';
-    }
-    if (scopeList.contains(FitbitAuthScope.NUTRITION)){
-      scope += 'nutrition%20';
-    }
-    if (scopeList.contains(FitbitAuthScope.PROFILE)){
-      scope += 'profile%20';
-    }
-    if (scopeList.contains(FitbitAuthScope.SETTINGS)){
-      scope += 'settings%20';
-    }
-    if (scopeList.contains(FitbitAuthScope.SLEEP)){
-      scope += 'sleep%20';
-    }
-    if (scopeList.contains(FitbitAuthScope.SOCIAL)){
-      scope += 'social%20';
-    }
-    if (scopeList.contains(FitbitAuthScope.WEIGHT)){
-      scope += 'weight%20';
-    }
-    if (scopeList.contains(FitbitAuthScope.OXYGEN_SATURATION)){
-      scope += 'oxygen_saturation%20';
-    }
-    if (scopeList.contains(FitbitAuthScope.RESPIRATORY_RATE)){
-      scope += 'respiratory_rate%20';
-    }
-    if (scopeList.contains(FitbitAuthScope.TEMPERATURE)){
-      scope += 'temperature%20';
-    }
-    return scope;
-  }//_getScope
+  /// Space-separated, de-duplicated Google Health scopes for [scopeList].
+  /// [FitbitAuthScope.SOCIAL] has no Google Health equivalent and is skipped.
+  static String getScope(List<FitbitAuthScope> scopeList) {
+    return scopeList.map((s) => googleHealthScopes[s]).whereType<String>().toSet().join(' ');
+  } // getScope
 } // FitbitAuthAPIURL

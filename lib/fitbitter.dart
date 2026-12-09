@@ -15,10 +15,12 @@ export 'package:fitbitter/src/data/fitbitSleepData.dart';
 export 'package:fitbitter/src/data/fitbitSpO2Data.dart';
 export 'package:fitbitter/src/data/fitbitSpO2IntradayData.dart';
 export 'package:fitbitter/src/data/fitbitTemperatureSkinData.dart';
+export 'package:fitbitter/src/errors/fitbitAccountNotLinkedException.dart';
 export 'package:fitbitter/src/errors/fitbitBadRequestException.dart';
 //Errors
 export 'package:fitbitter/src/errors/fitbitException.dart';
 export 'package:fitbitter/src/errors/fitbitForbiddenException.dart';
+export 'package:fitbitter/src/errors/fitbitMissingPermissionsException.dart';
 export 'package:fitbitter/src/errors/fitbitNotFoundException.dart';
 export 'package:fitbitter/src/errors/fitbitRateLimitExceededException.dart';
 export 'package:fitbitter/src/errors/fitbitUnauthorizedException.dart';

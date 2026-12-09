@@ -1,49 +1,35 @@
-import 'package:fitbitter/src/utils/formats.dart';
+import 'package:fitbitter/src/fitbitConnector.dart';
+import 'package:fitbitter/src/urls/fitbitAPIURL.dart';
+import 'package:fitbitter/src/urls/fitbitActivityTimeseriesAPIURL.dart';
+import 'package:fitbitter/src/utils/googleHealthTime.dart';
 
-import '../../fitbitter.dart';
-
+/// [FitbitActivityTimeseriesIntradayAPIURL] generates Google Health `steps`
+/// list urls for [FitbitActivityTimeseriesIntradayDataManager]. Steps are
+/// stored per minute, so the detail level is ignored.
 class FitbitActivityTimeseriesIntradayAPIURL extends FitbitAPIURL {
-  final String resourceString;
-
   FitbitActivityTimeseriesIntradayAPIURL(
-      {required FitbitCredentials? fitbitCredentials,
-      required String url,
-      required this.resourceString})
-      : super(fitbitCredentials: fitbitCredentials, url: url);
+      {required FitbitCredentials? fitbitCredentials, required String url})
+      : super(url: url, fitbitCredentials: fitbitCredentials);
 
-  factory FitbitActivityTimeseriesIntradayAPIURL.dayWithResource(
-      {required FitbitCredentials fitbitCredentials,
-      required DateTime date,
-      required Resource resource,
-      required IntradayDetailLevel detailLevel}) {
-    String dateStr = Formats.onlyDayDateFormatTicks.format(date);
-
-    String detailLevelStr;
-
-    switch (detailLevel) {
-      case IntradayDetailLevel.ONE_SECOND:
-        detailLevelStr = '1min';
-        break;
-      case IntradayDetailLevel.ONE_MINUTE:
-        detailLevelStr = '1min';
-        break;
-      case IntradayDetailLevel.FIVE_MINUTES:
-        detailLevelStr = '5min';
-        break;
-      case IntradayDetailLevel.FIFTEEN_MINUTES:
-        detailLevelStr = '15min';
-        break;
+  /// Steps of one local calendar day. Only [Resource.steps] is supported.
+  factory FitbitActivityTimeseriesIntradayAPIURL.dayWithResource({
+    required FitbitCredentials fitbitCredentials,
+    required DateTime date,
+    required Resource resource,
+    IntradayDetailLevel? detailLevel,
+  }) {
+    if (resource != Resource.steps) {
+      throw UnsupportedError(
+          'Only Resource.steps is available through the Google Health API.');
     }
-
+    final from = DateTime(date.year, date.month, date.day);
+    final filter =
+        'steps.interval.civil_start_time >= "${civilTimestamp(from)}" AND '
+        'steps.interval.civil_start_time < "${civilTimestamp(nextDay(date))}"';
     return FitbitActivityTimeseriesIntradayAPIURL(
-      url:
-          '${_getBaseURL(fitbitCredentials.userID)}/${resourceToString[resource]}/date/$dateStr/1d/$detailLevelStr.json',
-      resourceString: resourceToString[resource]!,
+      url: 'https://health.googleapis.com/v4/users/me/dataTypes/steps/dataPoints'
+          '?page_size=10000&filter=${Uri.encodeComponent(filter)}',
       fitbitCredentials: fitbitCredentials,
     );
-  }
-
-  static String _getBaseURL(String? userID) {
-    return 'https://api.fitbit.com/1/user/$userID/activities';
-  }
-}
+  } // FitbitActivityTimeseriesIntradayAPIURL.dayWithResource
+} // FitbitActivityTimeseriesIntradayAPIURL
